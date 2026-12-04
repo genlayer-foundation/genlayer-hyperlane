@@ -20,6 +20,7 @@ only. Internal structure is in README.md.
 | 11 | AWS (KMS, S3, IAM) via Terraform | AWS API | operator's AWS credentials (standard AWS provider chain) | `var.region` | manual apply | none | `agents/aws/main.tf:50`, `:127`, `:139` |
 | 12 | Intelligent contract → HTTP source | GenVM `gl.nondet.web.get` | none | constructor `source_url` | per `resolve()` | validators disagree or fetch fails → transaction does not produce an outcome | `intelligent-contract/outcome_publisher.py:54` |
 | 13 | Intelligent contract → GenLayerOutbox | GenLayer external message, executed by the IC's ghost after FINALIZED | IC address as `msg.sender` | outbox address (constructor) | per finalized `resolve()` | behaviour of a reverting external call is undocumented; the outbox does not revert on dispatch failure | `intelligent-contract/outcome_publisher.py:66` |
+| 14 | Warp routers on GenLayer Chain and Base / Base Sepolia | JSON-RPC via the Hyperlane CLI (`warp read`, `deploy`, `send`, `check`, `apply`), signed txs except `read` | `HYP_KEY` | routers from `registry/deployments/warp_routes/<SYMBOL>/`; RPCs from the chain metadata (Base chains from the upstream registry) | manual | none; command fails. Undelivered transfers wait until someone relays (`warp send --relay`, `hyperlane status --relay`) | `registry/deployments/warp_routes/GEN/basesepolia-genlayertestnet-config.yaml:3`, `warp/basesepolia-to-genlayertestnet-deploy.yaml:7` |
 
 ## Inbound
 

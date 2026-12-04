@@ -1,8 +1,9 @@
 # GenLayer Chain Hyperlane bridge
 
 Use [Hyperlane](https://docs.hyperlane.xyz) with GenLayer Chain: send a GenLayer intelligent
-contract's finalized outcome to any EVM chain, run a Hyperlane validator or relayer for GenLayer
-Chain, and (for private deployments) deploy Hyperlane core yourself.
+contract's finalized outcome to any EVM chain, move tokens with warp routes
+([Token routes](#token-routes): GEN to Base, or your own token), run a Hyperlane validator or
+relayer for GenLayer Chain, and (for private deployments) deploy Hyperlane core yourself.
 
 Hyperlane core is already deployed on both public GenLayer chains. You do **not** need to deploy
 core to use the bridge.
@@ -92,10 +93,146 @@ What each step relies on, and how sure we are:
 | What happens if the EVM call made by an external message reverts (retried? dropped?) | **Not documented.** The outbox therefore never reverts on dispatch problems: it stores the envelope and anyone can `relay` it later |
 | Studio (local simulator) has no ghost contracts and no EVM calls | Documented. Test this path on GenLayer Chain Testnet |
 
+## Token routes
+
+Tokens move between GenLayer Chain and other chains through Hyperlane
+[warp routes](https://docs.hyperlane.xyz/docs/applications/warp-routes/overview): a router
+contract on each chain, connected through the Mailboxes. A collateral router locks an existing
+token, a native router locks the gas token, a synthetic router mints a wrapped copy.
+
+### GEN between GenLayer Chain and Base
+
+GEN is the native gas token of GenLayer Chain and a standard-bridge ERC-20 on Base. One warp route
+per network connects the two:
+
+| | `GEN/base-genlayer` (mainnet) | `GEN/basesepolia-genlayertestnet` (testnet) |
+|---|---|---|
+| GenLayer side | `EvmHypNative` `0x161a04366139f9FDA8a2A05Db589b9210b62920d` on `genlayer` | `EvmHypNative` `0xCB3A198F68d560C96383B076AfdB079538737A1E` on `genlayertestnet` |
+| Base side | `EvmHypCollateral` `0xB2De2313A23112ba89e71423357B32BeaCfFFDB7` on `base` | `EvmHypCollateral` `0xCB3A198F68d560C96383B076AfdB079538737A1E` on `basesepolia` |
+| GEN on Base (collateral) | `0xDcDd3A0425770Fea7f4D90FD8810e08FDe6b2CA9` | `0x11D020691eA5E7c3e3C681d14Eb4e82Acd04F571` |
+| Owner (routers, ISMs, ProxyAdmins) | Safe `0xED5e…447E`, 3 of 5 | Safe `0x6fcb…9436`, 1 of 1 |
+| ISM on each router | 3-of-3 aggregation: pausable ISM, rate-limited ISM (daily cap), domain-routing ISM with message-ID multisig | same |
+| Signers, GenLayer → Base | GenLayer Chain validators, 2 of 2 | GenLayer Chain Testnet validator, 1 of 1 |
+| Signers, Base → GenLayer | Hyperlane's Base validators, 3 of 5 | Hyperlane's Base Sepolia validator, 1 of 1 |
+| Fee per transfer | 5 GEN on top of the amount (`LinearFee`, effectively flat) | same |
+
+Base → GenLayer: the Base router locks GEN, and the GenLayer router pays out native GEN from the
+balance it holds. GenLayer → Base: you send native GEN to the GenLayer router (as `msg.value`),
+and the Base router releases locked GEN. Each router can only pay out what the other side has
+locked, plus whatever liquidity it was seeded with.
+
+The configs are proposed upstream in hyperlane-registry
+[#1819](https://github.com/hyperlane-xyz/hyperlane-registry/pull/1819) and
+[#1820](https://github.com/hyperlane-xyz/hyperlane-registry/pull/1820). Until they merge, this
+repo carries copies in [`registry/deployments/warp_routes/GEN/`](registry/deployments/warp_routes/GEN)
+(without the logo), so the CLI finds the route when you pass this registry:
+
+```bash
+. scripts/env.sh                                    # sets HYP_CLI and HYP_REGISTRIES
+
+# Read the live route (no key)
+$HYP_CLI warp read $HYP_REGISTRIES --warp-route-id GEN/basesepolia-genlayertestnet
+
+# Quote: returns [interchain gas, amount + fee, extra]. Testnet, 1 GEN -> 6 GEN total.
+cast call 0xCB3A198F68d560C96383B076AfdB079538737A1E \
+  "quoteTransferRemote(uint32,bytes32,uint256)((address,uint256)[])" \
+  84532 $(cast abi-encode "f(address)" <recipient>) 1000000000000000000 --rpc-url https://rpc.testnet-chain.genlayer.com
+
+# Send 1 GEN from GenLayer Chain Testnet to Base Sepolia (amount in wei; the 5 GEN fee comes on top).
+# --relay delivers the message yourself on the destination (needs ETH there for gas).
+export HYP_KEY=...
+$HYP_CLI warp send $HYP_REGISTRIES --warp-route-id GEN/basesepolia-genlayertestnet \
+  --origin genlayertestnet --destination basesepolia --amount 1000000000000000000 \
+  --recipient <address on Base Sepolia> --relay
+```
+
+The Base-side routers use only the MerkleTreeHook: no interchain gas is paid on Base for delivery
+to GenLayer Chain, and GenLayer Chain has no gas paymaster. If no relayer picks up your transfer,
+`--relay` (or `hyperlane status --relay`) delivers it, paying gas on the destination.
+
+### A warp route for your own token
+
+You deploy and own the routers; nobody has to approve anything. What GenLayer Chain needs that
+most chains do not:
+
+- **Set the ISM on both routers.** The default ISMs do not cover these pairs: on GenLayer Chain
+  Testnet the default routing ISM has a route for Base (8453) only, and the Base Sepolia default
+  ISM has none for 4221. Point each router at an existing message-ID multisig ISM for the
+  *other* chain's validators:
+
+  | Router on | Verifies messages from | ISM address | Signers |
+  |---|---|---|---|
+  | Base Sepolia | GenLayer Chain Testnet | `0xe2ca377D97a2232EC5e32407AD6F4Cf348300Fc0` | `0xDdbA…15EF`, 1 of 1 |
+  | GenLayer Chain Testnet | Base Sepolia | `0x83C5D8d82cA30c0d45007BE15ce480674CAA3Cc7` | Hyperlane `0x3c65…6e7c`, 1 of 1 |
+  | Base | GenLayer Chain | `0x269A2A99Bc60d4C911648BCbB78b588f3fb8912D` | `0xF523…9541`, `0xf3FA…Cdc2`, 2 of 2 |
+  | GenLayer Chain | Base | `0x10cCA802E5Dee81bd20466034E9356b8805d0711` | Hyperlane's Base validators, 3 of 5 |
+
+  For another chain, deploy one with `staticMessageIdMultisigIsmFactory` (see [Networks](#networks)).
+- **Hook on the other chain.** Use that chain's `merkleTreeHook` (as the GEN route does) unless a
+  relayer you pay through an interchain gas paymaster serves the route. Base Sepolia:
+  `0x86fb9F1c124fB20ff130C41a79a432F770f67AFD`, Base: `0x19dc38aeae620380430C200a6E990D5Af5480117`.
+  On GenLayer Chain leave `hook` out (the Mailbox default).
+- **Relaying.** Plan who pays GEN gas for delivery on GenLayer Chain: `warp send --relay`, or a
+  relayer ([Run a validator or relayer](#run-a-validator-or-relayer)) whitelisted to your routers.
+
+Example deploy configs, checked against the CLI's schema (see below):
+
+| File | Token lives on | Routers |
+|---|---|---|
+| [`warp/genlayertestnet-to-basesepolia-deploy.yaml`](warp/genlayertestnet-to-basesepolia-deploy.yaml) | GenLayer Chain Testnet (ERC-20) | collateral on `genlayertestnet`, synthetic on `basesepolia` |
+| [`warp/basesepolia-to-genlayertestnet-deploy.yaml`](warp/basesepolia-to-genlayertestnet-deploy.yaml) | Base Sepolia (ERC-20) | collateral on `basesepolia`, synthetic on `genlayertestnet` |
+| [`warp/genlayer-to-base-deploy.yaml`](warp/genlayer-to-base-deploy.yaml) | GenLayer Chain (ERC-20) | collateral on `genlayer`, synthetic on `base` |
+
+Steps, with `@hyperlane-xyz/cli@46.0.0`:
+
+```bash
+. scripts/env.sh
+export HYP_KEY=...                         # deployer: GEN on GenLayer Chain, ETH on the other chain
+
+# 1. Config. Either copy an example (replace every 0xYour... placeholder; the CLI rejects them)
+mkdir -p registry/deployments/warp_routes/MYT
+cp warp/basesepolia-to-genlayertestnet-deploy.yaml \
+   registry/deployments/warp_routes/MYT/basesepolia-genlayertestnet-deploy.yaml
+#    or generate one interactively; without --out it is written into the registry
+#    (then edit in the ISMs and hook above):
+# $HYP_CLI warp init $HYP_REGISTRIES
+
+# 2. Deploy both routers and enroll them with each other. Writes
+#    registry/deployments/warp_routes/MYT/basesepolia-genlayertestnet-config.yaml
+$HYP_CLI warp deploy $HYP_REGISTRIES --warp-route-id MYT/basesepolia-genlayertestnet
+
+# 3. Check the chain matches the config, then send a test transfer and relay it yourself
+$HYP_CLI warp check $HYP_REGISTRIES --warp-route-id MYT/basesepolia-genlayertestnet
+$HYP_CLI warp send $HYP_REGISTRIES --warp-route-id MYT/basesepolia-genlayertestnet \
+  --origin basesepolia --destination genlayertestnet --amount 1000000000000000000 --relay
+
+# 4. Later changes (ISM, owner, fees): edit the deploy config, then
+$HYP_CLI warp apply $HYP_REGISTRIES --warp-route-id MYT/basesepolia-genlayertestnet
+```
+
+Then transfer ownership of both routers and their ProxyAdmins to a multisig (`owner` and
+`proxyAdmin.owner` in the config, then `warp apply`), and, if you want the route listed for
+wallets and the Hyperlane UI, open a PR adding the `-config.yaml` and `-deploy.yaml` to
+hyperlane-registry.
+
+Security for value-bearing routes: the ISM is the whole trust model. A 1-of-1 multisig means one
+key can mint on the synthetic side or drain the collateral. Do what the GEN route does: aggregate
+the multisig with a pausable ISM and a rate-limited ISM (the GEN deploy configs in
+`registry/deployments/warp_routes/GEN/` show the shape; `warp init --advanced` builds one).
+
+What was checked (2026-12-04): the GEN route addresses, ISMs, hooks and fee quotes with `cast` on
+all four chains; `warp read` of `GEN/basesepolia-genlayertestnet` from this registry; the
+Base Sepolia → GenLayer Chain Testnet example (with a real token and owner) passes the CLI's config
+validation and pre-flight checks in `warp deploy`, stopping only at gas (unfunded key); the
+placeholders are rejected. Not run: a funded `warp deploy`, `warp send`, `warp check`, `warp apply`
+against these chains.
+
 ## Repository layout
 
 ```
 registry/chains/{genlayer,genlayertestnet}/   chain metadata + core addresses (Hyperlane registry format)
+registry/deployments/warp_routes/GEN/         GEN warp routes to Base / Base Sepolia (copies of the upstream PRs)
+warp/                                         example warp route deploy configs for your own token
 core/core-config.example.yaml                 core config for a private deployment
 core/genlayertestnet-core-read.yaml           `hyperlane core read` of the live testnet core
 agents/docker-compose.yml                     validator + relayer (local keys or AWS KMS/S3)
@@ -222,6 +359,9 @@ TODO before production:
   GenVM SDK for its `Depends` hash. Test it end to end on testnet.
 - Behaviour of a reverting external message on the ghost contract.
 - `evm_version = cancun` in `foundry.toml` assumes the chain's ArbOS supports Cancun.
+- Token routes: a funded run of `warp deploy`, `warp send` and `warp apply` with the example
+  configs. Who relays the GEN routes today (Base-side hooks pay no interchain gas) is not
+  documented here; `--relay` always works.
 
 ## License
 

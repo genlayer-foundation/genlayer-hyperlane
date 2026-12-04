@@ -1,0 +1,26 @@
+# Mainnet: an ERC-20 that lives on GenLayer Chain, bridged to Base.
+#   genlayer: collateral router, base: synthetic router
+#
+# Copy to registry/deployments/warp_routes/<SYMBOL>/base-genlayer-deploy.yaml, replace every
+# 0xYour... placeholder, then:
+#   hyperlane warp deploy --warp-route-id <SYMBOL>/base-genlayer \
+#     --registry https://github.com/hyperlane-xyz/hyperlane-registry --registry ./registry
+#
+# For value-bearing routes consider what the GEN route does: a 3-of-3 aggregation of these
+# multisigs with a pausable ISM and a rate-limited ISM (see
+# registry/deployments/warp_routes/GEN/base-genlayer-deploy.yaml).
+genlayer:
+  type: collateral
+  token: "0xYourTokenOnGenLayerChain"
+  owner: "0xYourSafe"
+  mailbox: "0x908804fF07e7c095743CE024c453F687e670Fb77"
+  # Message-ID multisig: Hyperlane's Base validators, 3 of 5
+  interchainSecurityModule: "0x10cCA802E5Dee81bd20466034E9356b8805d0711"
+base:
+  type: synthetic
+  owner: "0xYourSafe"
+  mailbox: "0xeA87ae93Fa0019a82A727bfd3eBd1cFCa8f64f1D"
+  # Message-ID multisig: GenLayer Chain validators 0xF523…9541 + 0xf3FA…Cdc2, 2 of 2
+  interchainSecurityModule: "0x269A2A99Bc60d4C911648BCbB78b588f3fb8912D"
+  # Base MerkleTreeHook only: no interchain gas payment; someone must relay to GenLayer Chain
+  hook: "0x19dc38aeae620380430C200a6E990D5Af5480117"
