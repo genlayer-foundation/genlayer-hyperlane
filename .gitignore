@@ -1,0 +1,10 @@
+.env
+agents/.env
+agents/config/
+contracts/out/
+contracts/cache/
+contracts/broadcast/
+.terraform/
+*.tfstate
+*.tfstate.*
+node_modules/

@@ -1,0 +1,23 @@
+# Example core config for `hyperlane core deploy`.
+#
+# Hyperlane core is ALREADY DEPLOYED on GenLayer Chain (42424242) and GenLayer Chain Testnet
+# (4221); see registry/chains/*/addresses.yaml. Do not redeploy it to use the bridge. This file
+# is for a private deployment (a local Nitro devnet, a fork, or a new GenLayer chain).
+#
+# Format: @hyperlane-xyz/cli 46.0.0 (examples/core-config.yaml). The ISM and hook types below
+# match what `hyperlane core read` returns for GenLayer Chain Testnet
+# (core/genlayertestnet-core-read.yaml, read 2026-12-03 with scripts/core-read.sh).
+owner: '0x0000000000000000000000000000000000000000' # TODO: your Safe / owner address
+defaultIsm:
+  type: 'messageIdMultisigIsm'
+  threshold: 1 # signatures required
+  validators:
+    - '0x0000000000000000000000000000000000000000' # TODO: validator address(es)
+defaultHook:
+  type: 'merkleTreeHook'
+requiredHook:
+  type: protocolFee
+  maxProtocolFee: '1000000000000000000' # wei
+  protocolFee: '0' # wei
+  beneficiary: '0x0000000000000000000000000000000000000000' # TODO
+  owner: '0x0000000000000000000000000000000000000000' # TODO

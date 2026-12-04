@@ -1,0 +1,48 @@
+contractVersion: 12.3.0
+defaultHook:
+  address: "0x667DE0814C8f9B8e25a10182933dD573A6C21bbE"
+  type: merkleTreeHook
+defaultIsm:
+  address: "0xD41dC94Ed9dA501993d08b41Ee8828989966acE6"
+  domains:
+    base:
+      address: "0xe5549C6E738043645E0984203B0090DbC298Cb3f"
+      threshold: 3
+      type: messageIdMultisigIsm
+      validators:
+        - "0x34A14934D7C18A21440b59Dfe9bF132cE601457D"
+        - "0x5450447aeE7B544c462C9352bEF7cAD049B0C2Dc"
+        - "0xA5962eFA3ec138Bf7CA8f7fDe86b7ee32E24bf03"
+        - "0xb8Cf45d7bAB79c965843206d5f4D83BB866D6e86"
+        - "0xE957310e17730F29862e896709cce62D24e4B773"
+  owner: "0x6fcb38fA6978f0eE86c9C74C2BA8c0dcE73E9436"
+  type: domainRoutingIsm
+interchainAccountRouter:
+  address: "0xc3Df6998178AD2284aDF08E6a9b645402D017CF0"
+  commitmentIsm:
+    address: "0x7c7E188659cD15eACEF3CD1E4E520b83a442cB82"
+    owner: "0x6fcb38fA6978f0eE86c9C74C2BA8c0dcE73E9436"
+    type: offchainLookupIsm
+    urls:
+      - https://commitment-read-ism.hyperlane.xyz
+  hook: "0x0000000000000000000000000000000000000000"
+  interchainSecurityModule:
+    address: "0xc3Df6998178AD2284aDF08E6a9b645402D017CF0"
+    isms: {}
+    owner: "0x6fcb38fA6978f0eE86c9C74C2BA8c0dcE73E9436"
+    type: interchainAccountRouting
+  mailbox: "0x6Ee210B4c78D03cE422da56ccfA7f89e7bCfDc38"
+  owner: "0x6fcb38fA6978f0eE86c9C74C2BA8c0dcE73E9436"
+  remoteRouters: {}
+  routerType: regular
+owner: "0x6fcb38fA6978f0eE86c9C74C2BA8c0dcE73E9436"
+proxyAdmin:
+  address: "0x1E3ed50fc1f631827a530A554fBEd399b13B4a69"
+  owner: "0x6fcb38fA6978f0eE86c9C74C2BA8c0dcE73E9436"
+requiredHook:
+  address: "0x4644ECBBfbBdD0dE07EBdC30713DD8dfBfb8540B"
+  beneficiary: "0x6fcb38fA6978f0eE86c9C74C2BA8c0dcE73E9436"
+  maxProtocolFee: "1000000000000000000"
+  owner: "0x6fcb38fA6978f0eE86c9C74C2BA8c0dcE73E9436"
+  protocolFee: "0"
+  type: protocolFee

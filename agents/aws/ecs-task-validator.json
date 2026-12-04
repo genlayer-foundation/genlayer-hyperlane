@@ -1,0 +1,52 @@
+{
+  "//": "SKETCH. ECS (Fargate or EC2) task for the validator. Replace every <...>. The task role is the validator role from main.tf. Mount agent-config.json from EFS, an init container, or bake it into a derived image. The database must persist across restarts (EFS or EBS on EC2); a fresh DB only re-syncs, it does not double-sign. Run exactly ONE task per key.",
+  "family": "hyperlane-validator",
+  "requiresCompatibilities": ["FARGATE"],
+  "networkMode": "awsvpc",
+  "cpu": "512",
+  "memory": "1024",
+  "runtimePlatform": { "cpuArchitecture": "X86_64", "operatingSystemFamily": "LINUX" },
+  "taskRoleArn": "<validator role ARN from terraform output>",
+  "executionRoleArn": "<ECS execution role ARN>",
+  "containerDefinitions": [
+    {
+      "name": "validator",
+      "image": "ghcr.io/hyperlane-xyz/hyperlane-agent:agents-v4.0.0",
+      "essential": true,
+      "entryPoint": ["tini", "--"],
+      "command": [
+        "./validator",
+        "--originChainName", "<genlayertestnet|genlayer>",
+        "--db", "/hyperlane_db",
+        "--metrics-port", "9090",
+        "--validator.type", "aws",
+        "--validator.id", "<VALIDATOR_KMS_ALIAS>",
+        "--validator.region", "<AWS_REGION>",
+        "--chains.<genlayertestnet|genlayer>.signer.type", "aws",
+        "--chains.<genlayertestnet|genlayer>.signer.id", "<VALIDATOR_KMS_ALIAS>",
+        "--chains.<genlayertestnet|genlayer>.signer.region", "<AWS_REGION>",
+        "--checkpointSyncer.type", "s3",
+        "--checkpointSyncer.bucket", "<CHECKPOINT_BUCKET>",
+        "--checkpointSyncer.region", "<AWS_REGION>",
+        "--checkpointSyncer.folder", "<CHECKPOINT_FOLDER>"
+      ],
+      "environment": [
+        { "name": "CONFIG_FILES", "value": "/config/agent-config.json" },
+        { "name": "AWS_REGION", "value": "<AWS_REGION>" }
+      ],
+      "portMappings": [{ "containerPort": 9090, "protocol": "tcp" }],
+      "mountPoints": [
+        { "sourceVolume": "config", "containerPath": "/config", "readOnly": true },
+        { "sourceVolume": "db", "containerPath": "/hyperlane_db" }
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": { "awslogs-group": "/hyperlane/validator", "awslogs-region": "<AWS_REGION>", "awslogs-stream-prefix": "validator" }
+      }
+    }
+  ],
+  "volumes": [
+    { "name": "config", "efsVolumeConfiguration": { "fileSystemId": "<fs-...>", "rootDirectory": "/config" } },
+    { "name": "db", "efsVolumeConfiguration": { "fileSystemId": "<fs-...>", "rootDirectory": "/validator-db" } }
+  ]
+}

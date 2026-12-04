@@ -1,0 +1,99 @@
+# Hyperlane validator + relayer for GenLayer Chain.
+#   1. scripts/agent-config.sh genlayertestnet basesepolia   -> agents/config/agent-config.json
+#   2. cp .env.example .env, fill it
+#   3. docker compose --profile local up      (hex keys, checkpoints on local disk; dev only)
+#      docker compose --profile aws up        (KMS signer, S3 checkpoints)
+# Validator flags are the ones used by a production GenLayer Chain validator; relayer flags follow
+# docs.hyperlane.xyz "Run a relayer" and the agent config reference.
+x-agent: &agent
+  image: ${HYPERLANE_AGENT_IMAGE}
+  platform: linux/amd64
+  restart: unless-stopped
+  env_file: .env
+  environment:
+    CONFIG_FILES: /config/agent-config.json
+  volumes:
+    - ./config/agent-config.json:/config/agent-config.json:ro
+
+services:
+  validator-local:
+    <<: *agent
+    profiles: [local]
+    command:
+      - ./validator
+      - --originChainName=${ORIGIN_CHAIN}
+      - --db=/hyperlane_db
+      - --metrics-port=9090
+      - --validator.key=${VALIDATOR_KEY}
+      - --chains.${ORIGIN_CHAIN}.signer.key=${VALIDATOR_KEY}
+      - --checkpointSyncer.type=localStorage
+      - --checkpointSyncer.path=/checkpoints
+    volumes:
+      - ./config/agent-config.json:/config/agent-config.json:ro
+      - validator-db:/hyperlane_db
+      - checkpoints:/checkpoints
+    ports: ["9090:9090"]
+
+  relayer-local:
+    <<: *agent
+    profiles: [local]
+    command:
+      - ./relayer
+      - --relayChains=${RELAY_CHAINS}
+      - --db=/hyperlane_db
+      - --metrics-port=9091
+      - --allowLocalCheckpointSyncers=true
+      - --defaultSigner.key=${RELAYER_KEY}
+      # No IGP is configured on GenLayer Chain: the relayer must not require gas payment.
+      # Restrict it with a whitelist (see README) so you only pay for your own messages.
+      - '--gasPaymentEnforcement=[{"type":"none"}]'
+    volumes:
+      - ./config/agent-config.json:/config/agent-config.json:ro
+      - relayer-db:/hyperlane_db
+      - checkpoints:/checkpoints:ro
+    ports: ["9091:9091"]
+
+  validator-aws:
+    <<: *agent
+    profiles: [aws]
+    command:
+      - ./validator
+      - --originChainName=${ORIGIN_CHAIN}
+      - --db=/hyperlane_db
+      - --metrics-port=9090
+      - --validator.type=aws
+      - --validator.id=${VALIDATOR_KMS_ALIAS}
+      - --validator.region=${AWS_REGION}
+      - --chains.${ORIGIN_CHAIN}.signer.type=aws
+      - --chains.${ORIGIN_CHAIN}.signer.id=${VALIDATOR_KMS_ALIAS}
+      - --chains.${ORIGIN_CHAIN}.signer.region=${AWS_REGION}
+      - --checkpointSyncer.type=s3
+      - --checkpointSyncer.bucket=${CHECKPOINT_BUCKET}
+      - --checkpointSyncer.region=${AWS_REGION}
+      - --checkpointSyncer.folder=${CHECKPOINT_FOLDER}
+    volumes:
+      - ./config/agent-config.json:/config/agent-config.json:ro
+      - validator-db:/hyperlane_db
+    ports: ["9090:9090"]
+
+  relayer-aws:
+    <<: *agent
+    profiles: [aws]
+    command:
+      - ./relayer
+      - --relayChains=${RELAY_CHAINS}
+      - --db=/hyperlane_db
+      - --metrics-port=9091
+      - --defaultSigner.type=aws
+      - --defaultSigner.id=${RELAYER_KMS_ALIAS}
+      - --defaultSigner.region=${AWS_REGION}
+      - '--gasPaymentEnforcement=[{"type":"none"}]'
+    volumes:
+      - ./config/agent-config.json:/config/agent-config.json:ro
+      - relayer-db:/hyperlane_db
+    ports: ["9091:9091"]
+
+volumes:
+  validator-db:
+  relayer-db:
+  checkpoints:
