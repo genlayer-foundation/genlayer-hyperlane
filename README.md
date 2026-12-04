@@ -137,19 +137,20 @@ sequenceDiagram
 
 ### What was verified (consensus v0.6.0, deployed as Bradbury Phase 3)
 
-Source: `genlayerlabs/genlayer-consensus@8805afba` (release v0.6.0, the Bradbury Phase 3
-deployment). The ABIs used here match the deployed artifacts in `genlayerlabs/genlayer-networks`
-`bradbury-phase-3/abi/`.
+Source: the GenLayer consensus contracts, release v0.6.0 (the Bradbury Phase 3 deployment). The
+ABIs used here match the public deployed artifacts in
+[`genlayerlabs/genlayer-networks`](https://github.com/genlayerlabs/genlayer-networks)
+`bradbury-phase-3/abi/`. The "Where" column names the contract and function in that release.
 
 | Fact | Where |
 |---|---|
-| The ghost's `addTransaction(uint256 numOfInitialValidators, uint256 maxRotations, bytes txData, uint256 validUntil, FeesDistribution fees)` is payable, open to any caller, and calls `ConsensusMain.addTransaction{value: msg.value}` with `sender: msg.sender`, `recipient: address(this)`, `userValue: 0` | `contracts/ghost_contracts/GhostBlueprint.sol:36-64` |
-| CreationPhase trusts `params.sender` only when the caller of ConsensusMain (`originalCaller`) is a registered ghost (or MessagePayments, or a trusted relayer); otherwise the sender is `originalCaller`. Either way, an EVM contract calling addTransaction becomes the GenLayer sender: no EOA or `tx.origin` check | `contracts/phases/CreationPhase.sol:489-512`, `contracts/utils/ConsensusHelpers.sol:1276` |
-| `tx.origin` is recorded only as `txSigner`, "attribution only — never auth" | `contracts/ConsensusMainWithFees.sol:299` |
-| `msg.value` must cover `FeeManager.calculateRoundFees(fees, n, 0) + fees.totalMessageFees + userValue`; `n` must equal `getValidatorsPerRound(0)` (5 on Phase 3); leader/validator time units, execution budget and the three price caps must be non-zero | `contracts/utils/ConsensusHelpers.sol:1208-1265`, `:1185-1200` |
-| Transactions are rejected before epoch 2 and when the recipient is not a ghost | `contracts/phases/CreationPhase.sol:310`, `:379` |
-| `validUntil = 0` means no activation deadline | `contracts/phases/ActivationPhase.sol:219` |
-| Fee refunds are pushed to the transaction origin (the inbox) with a 30,000 gas stipend, else credited for `withdrawPendingFeeRefund` | `contracts/fees/TransactionFeesManager.sol:927`, `:1727` |
+| The ghost's `addTransaction(uint256 numOfInitialValidators, uint256 maxRotations, bytes txData, uint256 validUntil, FeesDistribution fees)` is payable, open to any caller, and calls `ConsensusMain.addTransaction{value: msg.value}` with `sender: msg.sender`, `recipient: address(this)`, `userValue: 0` | `GhostBlueprint.addTransaction` |
+| CreationPhase trusts `params.sender` only when the caller of ConsensusMain (`originalCaller`) is a registered ghost (or MessagePayments, or a trusted relayer); otherwise the sender is `originalCaller`. Either way, an EVM contract calling addTransaction becomes the GenLayer sender: no EOA or `tx.origin` check | `CreationPhase` (sender resolution), `ConsensusHelpers` |
+| `tx.origin` is recorded only as `txSigner`, "attribution only — never auth" | `ConsensusMainWithFees.addTransaction` |
+| `msg.value` must cover `FeeManager.calculateRoundFees(fees, n, 0) + fees.totalMessageFees + userValue`; `n` must equal `getValidatorsPerRound(0)` (5 on Phase 3); leader/validator time units, execution budget and the three price caps must be non-zero | `ConsensusHelpers` (fee and parameter checks) |
+| Transactions are rejected before epoch 2 and when the recipient is not a ghost | `CreationPhase` |
+| `validUntil = 0` means no activation deadline | `ActivationPhase` |
+| Fee refunds are pushed to the transaction origin (the inbox) with a 30,000 gas stipend, else credited for `withdrawPendingFeeRefund` | `TransactionFeesManager` (refund push, `withdrawPendingFeeRefund`) |
 | `txCalldata` = `RLP([calldata.encode({"": method, "args": [...]}), leaderOnly])`, as genlayer-js 2.2.0 builds it; the Solidity encoder reproduces genlayer-js output byte for byte | genlayer-js `dist/index.js` `makeCalldataObject`, `serialize`; `contracts/test/Inbox.t.sol` vectors |
 | The docs say `gl.message.sender_address` is the "immediate caller — EOA, EVM contract, or IC" | genlayer-docs `features/transaction-context.mdx:16` |
 | End to end on a fork of GenLayer Chain Testnet (real Mailbox address, ghost, FeeManager, ConsensusMain): the forward succeeds, `TransactionManager` emits `TransactionCreated(txId, sender = inbox, recipient = IC)`, fee 0.004 GEN, ~2.2M gas | `contracts/test/InboxFork.t.sol` (needs ArbSys/ArbGasInfo stubs) |

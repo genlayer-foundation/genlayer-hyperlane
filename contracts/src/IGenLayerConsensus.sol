@@ -2,11 +2,12 @@
 pragma solidity ^0.8.24;
 
 /// Minimal GenLayer consensus interfaces used by GenLayerInbox. Signatures match
-/// genlayerlabs/genlayer-consensus v0.6.0 (8805afba, deployed as Bradbury Phase 3):
-///   contracts/interfaces/IFeeManager.sol            FeesDistribution, calculateRoundFees
-///   contracts/ghost_contracts/GhostBlueprint.sol    addTransaction (ghost -> ConsensusMain)
-///   contracts/ConsensusMainWithFees.sol             getAddressManager
-///   contracts/fees/TransactionFeesManager.sol       withdrawPendingFeeRefund
+/// the GenLayer consensus contracts v0.6.0 (deployed as Bradbury Phase 3; ABIs in
+/// genlayerlabs/genlayer-networks bradbury-phase-3/abi/):
+///   IFeeManager             FeesDistribution, calculateRoundFees
+///   GhostBlueprint          addTransaction (ghost -> ConsensusMain)
+///   ConsensusMainWithFees   getAddressManager
+///   TransactionFeesManager  withdrawPendingFeeRefund
 
 struct FeesDistribution {
     uint256 leaderTimeunitsAllocation;
