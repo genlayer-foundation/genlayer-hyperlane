@@ -16,6 +16,24 @@ import json
 import genlayer as gl
 from genlayer.types import Address, u32
 
+# Error taxonomy for failures inside the nondeterministic block (same prefixes as
+# source-check). The validator compares a failed leader run against its own run by prefix:
+#   [EXTERNAL]  deterministic outside refusal (source says "not resolved"): agree only on an
+#               exact message match, so the transaction fails cleanly and can be retried later.
+#   [TRANSIENT] flaky fetch / unparseable body: agree only when BOTH runs hit one.
+ERROR_EXTERNAL = "[EXTERNAL]"
+ERROR_TRANSIENT = "[TRANSIENT]"
+
+
+def _error_text(err) -> str:
+    """Message of a leader result or a raised UserError. GenVM v0.6 keeps a UserError's
+    payload in `.data`; VMError and older SDKs use `.message`."""
+    for attr in ("data", "message"):
+        value = getattr(err, attr, None)
+        if isinstance(value, str):
+            return value
+    return ""
+
 
 @gl.evm.contract_interface
 class Outbox:
@@ -51,14 +69,28 @@ class OutcomePublisher(gl.contract.Contract):
         url = self.source_url
 
         def read() -> str:
-            body = gl.nondet.web.get(url, headers={"Accept": "application/json"}).body
-            data = json.loads(body)
+            try:
+                body = gl.nondet.web.get(url, headers={"Accept": "application/json"}).body
+                data = json.loads(body)
+            except Exception as exc:
+                raise gl.vm.UserError(f"{ERROR_TRANSIENT} fetch failed for {url}: {exc}")
+            if not isinstance(data, dict):
+                raise gl.vm.UserError(f"{ERROR_TRANSIENT} unexpected body from {url}")
             if data.get("resolved") is not True or data.get("outcome") not in ("YES", "NO"):
-                raise ValueError("not resolved")
+                raise gl.vm.UserError(f"{ERROR_EXTERNAL} not resolved")
             return data["outcome"]
 
         def agrees(result: gl.vm.Result) -> bool:
-            return isinstance(result, gl.vm.Return) and read() == result.calldata
+            try:
+                mine = read()
+            except gl.vm.UserError as exc:
+                if isinstance(result, gl.vm.Return):
+                    return False  # leader succeeded, validator errored -> disagree, rotate
+                theirs, ours = _error_text(result), _error_text(exc)
+                if ours.startswith(ERROR_EXTERNAL):
+                    return ours == theirs
+                return ours.startswith(ERROR_TRANSIENT) and theirs.startswith(ERROR_TRANSIENT)
+            return isinstance(result, gl.vm.Return) and mine == result.calldata
 
         outcome = gl.vm.run_nondet(read, agrees)
         self.outcome = outcome
