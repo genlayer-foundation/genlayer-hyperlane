@@ -8,3 +8,5 @@ contracts/broadcast/
 *.tfstate
 *.tfstate.*
 node_modules/
+__pycache__/
+artifacts/
