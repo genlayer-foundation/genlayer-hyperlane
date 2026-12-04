@@ -1,8 +1,10 @@
 # v0.4.0
 # { "Depends": "py-genlayer:kzybg95x1gn21dw72m7hyg0maaap04n4nx55j9yt6fkdqxtz6bz0" }
+
 #
-# TODO(verify): the Depends hash above is the one used by a contract live on GenLayer Chain
-# Testnet in Dec 2026. Use the GenVM version your target network runs.
+# The runner above (GenVM v0.6.0-rc17) deployed and ran on Bradbury Phase 3 on 2026-12-04. Use
+# the GenVM version your target network runs. Keep the blank line under the header: GenVM reads
+# every leading comment line as part of it.
 #
 # Example intelligent contract: resolves a yes/no question from a JSON endpoint and sends the
 # FINALIZED outcome to an EVM chain through GenLayerOutbox + Hyperlane.

@@ -160,9 +160,9 @@ ABIs used here match the public deployed artifacts in
 | Hyperlane's own Base Sepolia validator set is `0x3c659E0FE8d01B80d7828b421630085777346e7c`, 1 of 1 (read from the Sepolia default ISM's route for 84532), announced at `gs://hyperlane-testnet4-validator-0/basesepolia` (public). A message-ID multisig ISM with exactly that set already exists on GenLayer Chain Testnet: `0x83C5D8d82cA30c0d45007BE15ce480674CAA3Cc7` (type 5, 1 of 1) | `cast` on 2026-12-04 |
 | Base Sepolia `quoteDispatch` to domain 4221 returns 0 | `cast` on 2026-12-04 |
 
-Not verified: a live GenLayer transaction executed by GenVM (no funded key; see TODOs).
-The IC sees the inbox as `gl.message.sender_address` per the docs and the CreationPhase code;
-the GenVM side was exercised only in direct-mode tests:
+Verified live on 2026-12-04 (see [Verified live](#verified-live)): a Base Sepolia dispatch reached
+`handle_message` through the inbox, and the IC saw the inbox as `gl.message.sender_address`.
+The direct-mode tests cover the rejection paths:
 
 ```bash
 cd intelligent-contract && pip install genlayer-test pytest
@@ -222,8 +222,10 @@ may attach the fee as `msg.value`.
   Fine for testing; for value-bearing routes use several independent validators for the origin,
   or an aggregation ISM with your own validator. `setInterchainSecurityModule` is owner-only:
   put the owner behind a multisig.
-- **Relaying.** GenLayer Chain has no interchain gas paymaster, and Hyperlane's relayers are not
-  known to serve `basesepolia → genlayertestnet` (TODO(verify)). Someone must pay GEN gas for
+- **Relaying.** GenLayer Chain has no interchain gas paymaster. On 2026-12-04 a relayer we do
+  not run (`0xD4d26b7A37E01255FC08b3c861b868876e74e9A5`) delivered `basesepolia → genlayertestnet`
+  within 8 s and `genlayertestnet → basesepolia` within 49 s, unpaid; nothing promises it keeps
+  doing so. Someone must pay GEN gas for
   `Mailbox.process` on GenLayer Chain: run a relayer with `--relayChains basesepolia,genlayertestnet`
   and a whitelist for your inbox as recipient, or self-relay with `hyperlane status --relay`.
 - **Fees and griefing.** The inbox pays GenLayer fees from its balance, so every allowed sender
@@ -438,9 +440,16 @@ export DEST_ISM=0xe2ca377D97a2232EC5e32407AD6F4Cf348300Fc0
 ./scripts/deploy-contracts.sh receiver <IC address> <OUTBOX>
 
 # 5. Call resolve() on the IC with enough GEN for the fee (GenLayerOutbox.quote; 0 today on testnet).
+#    Also pool GEN for the external message the call emits (genlayer-js fees
+#    distribution.totalMessageFees; 0.05 GEN worked on 2026-12-04, smaller pools untested):
+#    without it the emit is unfunded on fee-policy networks.
 #    After finalization: outbox emits Published (or Deferred -> call relay(seq) with the fee),
 #    a relayer delivers, OutcomeReceiver emits OutcomeReceived.
 ```
+
+The runner header must be followed by a blank line: GenVM joins every leading comment line into
+the header, so a comment directly under `# { "Depends": ... }` makes the deploy fail
+(`contract header is not a valid runner.json`; `FINISHED_WITH_ERROR` on testnet).
 
 Delivery needs a relayer that serves the route. If none relays your messages, run your own
 (below); with no gas paymaster on GenLayer Chain, a relayer chooses which messages it pays for.
@@ -508,18 +517,43 @@ announcements and storage locations, CLI commands and flags (`@hyperlane-xyz/cli
 validator's KMS/S3 flags (as run by a production GenLayer Chain validator), the relayer flags
 (Hyperlane docs), and the contracts (Foundry tests with a mock Mailbox).
 
+### Verified live
+
+2026-12-04, GenLayer Chain Testnet (4221, Bradbury Phase 3) and Base Sepolia (84532), one
+throwaway testnet key for everything.
+
+Inbound quickstart (Base Sepolia → GenLayer):
+
+| Step | Address / tx | Result |
+|---|---|---|
+| `GenLayerInbox` (ISM `0x83C5…3Cc7`) | `0xa2Bb6bA1BC717DBeC0A4A60a75f8D6546c361184`, tx `0x6d2f6bd997dfc454d69c82e9911046dfc791c2338a7c34bf2bc1a042cebea690` | deployed |
+| `message_receiver.py` (inbox, 84532, sender) | `0xc0C825B45C719830D0f13FFA62187A0A68032afc`, GenLayer tx `0x7dad150cf2b75cd5c5a0d18d013dbfba8a562dd529c57c5cfc8405f4cec94da4` | ACCEPTED in 24 s. The first attempt (`0x61a02eba…`) finished with an error: no blank line after the runner header (fixed) |
+| `route`, `fees`, `fund 0.1ether` | `0x2a2951a6…29fe4`, `0x8c79e5b9…7be88`, `0x9539c3f8…ad0e3` | `quote` = 5 validators, 0.004 GEN |
+| `send-inbound-test.sh` dispatch on Base Sepolia | `0x41c69dd80cb300c4af27020bb8c9a9051b644ad2c84c85b9ede841a2cb556c84` | message `0x98b95ac6…81f2`, dispatch fee 0 |
+| `Mailbox.process` on 4221 (by relayer `0xD4d2…e9A5`, 8 s after dispatch) | `0x418c65f3feb54ecde6d90601745a2180d2fa2538ad8e13b60cee94ce99362b5f` | `Received`, `Forwarded(1, IC, 0.004 GEN)`, `TransactionCreated` |
+| GenLayer tx run by GenVM | `0xc5dcb1628902ff835161098a0a286ac5293f6903c54c89f2b28eafc2f5e83437` | `FINISHED_WITH_RETURN`, ACCEPTED 23 s after the dispatch; `get_latest` = `{nonce 1, origin 84532, sender 0x…adfb…b4b2, body "hello GenLayer"}` |
+
+Outbound quickstart (GenLayer → Base Sepolia):
+
+| Step | Address / tx | Result |
+|---|---|---|
+| `GenLayerOutbox` | `0x0Eb1DFf047C25c0305a6c959A26E91E4d0C4a33C`, tx `0xbc963e871277c34c9cdf9df3d2b8cb5bb48d027aed5b48f3044b849b686c4ae4` | deployed |
+| `outcome_publisher.py` (outbox, 84532, receiver precomputed, `source_url` a static JSON `{"resolved": true, "outcome": "YES"}`) | `0x94dcE4B672589a66e344AEcD240c86E42623Ef7D`, GenLayer tx `0xf622502000a443f518c9a948adeeaf87f67896da0d949e3c292bb4fb8e0d6a26` | ACCEPTED in 25 s |
+| `OutcomeReceiver` on Base Sepolia | `0x15C4c683998AA226e9C75292513dEe9A467a0f7f`, tx `0x8d5690093b553fa543625353d8cf867e0a725bd8a44e894d06671c958fe5a1cd` | deployed |
+| `resolve()`, 0.05 GEN message pool | GenLayer tx `0x26aba671eaa8eef5d636086e043ac7cc2ceeaa23e7273ea484d6b6fa5326b065` | `FINISHED_WITH_RETURN`, 1 message, ACCEPTED in 16 s |
+| external message after FINALIZED (~29 min) | 4221 tx `0x821c83e4399cc3dcb26f0f49bf7024c9fe8a13ed63d25903c2e1283a1a754a3a` | outbox `Published`, Mailbox `Dispatch`, message `0x5d0a860b41ec748f33a3c38ecc7519db30f5758f43c2ba55f7c4355e34e79ffe` |
+| `Mailbox.process` on Base Sepolia (relayer `0xD4d2…e9A5`, 49 s later) | `0x28b1e90f346aa2bde2aa5e127b73640304d1415268f27d3e5425d10cf2779993` | `OutcomeReceived`, payload `"YES"` |
+
 TODO before production:
-- Inbound: a live run (dispatch on Base Sepolia, self-relay, GenVM executes `handle_message`)
-  has not been done; it needs funded test keys. The forward was verified on a fork only.
 - Inbound: `message_receiver.py` passes `genvm-lint lint` and its direct-mode tests (genlayer-test
   0.30.2, `GENVM_VERSION=v0.6.0-rc17`, the GenVM the Phase 3 nodes run). `genvm-lint check`
   (linter 0.11.0) cannot load the `kzybg…` runner: the v0.6.0-rc17 bundle ships it as .zip and the
   linter looks for .tar. Direct mode runs the leader path only.
-- Inbound: whether Hyperlane's relayers ever serve `basesepolia → genlayertestnet`.
+- Who runs relayer `0xD4d26b7A37E01255FC08b3c861b868876e74e9A5`, and whether it keeps serving
+  both testnet routes; do not rely on it.
+- Smallest message pool an external message needs (0.05 GEN worked).
 - Local-mode validator flags (`--validator.key`, `--checkpointSyncer.type localStorage`,
   `--checkpointSyncer.path`) follow the Hyperlane docs but were not run here.
-- `intelligent-contract/outcome_publisher.py` passes `genvm-lint lint`; full validation needs the
-  GenVM SDK for its `Depends` hash. Test it end to end on testnet.
 - Behaviour of a reverting external message on the ghost contract.
 - `evm_version = cancun` in `foundry.toml` assumes the chain's ArbOS supports Cancun.
 - Token routes: a funded run of `warp deploy`, `warp send` and `warp apply` with the example
