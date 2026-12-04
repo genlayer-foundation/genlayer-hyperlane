@@ -26,6 +26,7 @@ only. Internal structure is in README.md.
 | 17 | Self-relay origin → GenLayer Chain | Hyperlane CLI `status --relay` (reads origin validator checkpoints from public GCS, calls `Mailbox.process` on GenLayer Chain) | `HYP_KEY` (pays GEN gas) | origin `ORIGIN_CHAIN` (default `basesepolia`), destination `GENLAYER_CHAIN` | manual | message stays undelivered until someone relays | `scripts/send-inbound-test.sh:34` |
 | 18 | GenLayer Chain RPC (inbox deploy, configure, fund, quote) | JSON-RPC via `forge create` / `cast` | `DEPLOYER_KEY`; `FEE_MANAGER` for `fees` | `GENLAYER_RPC_URL`, default first `rpcUrls` entry | manual | none | `scripts/deploy-contracts.sh:27`, `scripts/inbox-configure.sh:17` |
 | 19 | Fork test → GenLayer Chain Testnet RPC | JSON-RPC (Foundry fork) | none | `GENLAYER_FORK_RPC` (unset = test skipped); `FORK_TARGET_IC` | `forge test` | skipped | `contracts/test/InboxFork.t.sol:80` |
+| 20 | Warp routers on GenLayer Chain and Base / Base Sepolia | JSON-RPC via the Hyperlane CLI (`warp read`, `deploy`, `send`, `check`, `apply`), signed txs except `read` | `HYP_KEY` | routers from `registry/deployments/warp_routes/<SYMBOL>/`; RPCs from the chain metadata (Base chains from the upstream registry) | manual | none; command fails. Undelivered transfers wait until someone relays (`warp send --relay`, `hyperlane status --relay`) | `registry/deployments/warp_routes/GEN/basesepolia-genlayertestnet-config.yaml:3`, `warp/basesepolia-to-genlayertestnet-deploy.yaml:7` |
 
 ## Inbound
 

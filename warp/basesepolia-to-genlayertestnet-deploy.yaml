@@ -1,0 +1,23 @@
+# Warp route deploy config: an ERC-20 that lives on Base Sepolia, bridged to GenLayer Chain Testnet.
+#   basesepolia:     collateral router (locks your token)
+#   genlayertestnet: synthetic router (mints a wrapped copy on GenLayer Chain)
+#
+# Copy to registry/deployments/warp_routes/<SYMBOL>/basesepolia-genlayertestnet-deploy.yaml, replace
+# every 0xYour... placeholder (the CLI rejects them on purpose), then:
+#   hyperlane warp deploy --warp-route-id <SYMBOL>/basesepolia-genlayertestnet \
+#     --registry https://github.com/hyperlane-xyz/hyperlane-registry --registry ./registry
+basesepolia:
+  type: collateral
+  token: "0xYourTokenOnBaseSepolia"
+  owner: "0xYourOwner"                      # use a Safe for anything beyond a test
+  mailbox: "0x6966b0E55883d49BFB24539356a2f8A673E02039"
+  # Message-ID multisig: GenLayer Chain Testnet validator 0xDdbA…15EF, 1 of 1
+  interchainSecurityModule: "0xe2ca377D97a2232EC5e32407AD6F4Cf348300Fc0"
+  # MerkleTreeHook only: no interchain gas payment; someone must relay to GenLayer Chain
+  hook: "0x86fb9F1c124fB20ff130C41a79a432F770f67AFD"
+genlayertestnet:
+  type: synthetic
+  owner: "0xYourOwner"
+  mailbox: "0x6Ee210B4c78D03cE422da56ccfA7f89e7bCfDc38"
+  # Message-ID multisig: Hyperlane's Base Sepolia validator 0x3c65…6e7c, 1 of 1
+  interchainSecurityModule: "0x83C5D8d82cA30c0d45007BE15ce480674CAA3Cc7"
