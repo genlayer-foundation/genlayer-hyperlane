@@ -1,7 +1,8 @@
 # GenLayer Chain Hyperlane bridge
 
 Use [Hyperlane](https://docs.hyperlane.xyz) with GenLayer Chain: send a GenLayer intelligent
-contract's finalized outcome to any EVM chain, run a Hyperlane validator or relayer for GenLayer
+contract's finalized outcome to any EVM chain, deliver a message from any Hyperlane chain to a
+GenLayer intelligent contract ([Receiving messages on GenLayer](#receiving-messages-on-genlayer)), run a Hyperlane validator or relayer for GenLayer
 Chain, and (for private deployments) deploy Hyperlane core yourself.
 
 Hyperlane core is already deployed on both public GenLayer chains. You do **not** need to deploy
@@ -92,6 +93,155 @@ What each step relies on, and how sure we are:
 | What happens if the EVM call made by an external message reverts (retried? dropped?) | **Not documented.** The outbox therefore never reverts on dispatch problems: it stores the envelope and anyone can `relay` it later |
 | Studio (local simulator) has no ghost contracts and no EVM calls | Documented. Test this path on GenLayer Chain Testnet |
 
+## Receiving messages on GenLayer
+
+The inbound direction: a contract or wallet on another chain calls `Mailbox.dispatch`, a relayer
+delivers the message to `GenLayerInbox` on GenLayer Chain, and the inbox submits a GenLayer
+transaction that calls `handle_message(origin, sender, nonce, body)` on an intelligent contract.
+
+```mermaid
+sequenceDiagram
+    participant S as Sender (Base Sepolia)
+    participant OM as Mailbox (Base Sepolia)
+    participant V as Hyperlane Base Sepolia validator
+    participant R as Relayer (self-run)
+    participant M as Mailbox (GenLayer Chain)
+    participant ISM as Multisig ISM (GenLayer Chain)
+    participant I as GenLayerInbox (GenLayer Chain)
+    participant G as Ghost of the IC (same address as IC)
+    participant C as ConsensusMain (Bradbury Phase 3)
+    participant IC as Intelligent contract (GenVM)
+    S->>OM: dispatch(4221, inbox, body)
+    OM-->>V: merkle tree insertion, signed checkpoint (public GCS bucket)
+    R->>V: read signature
+    R->>M: process(metadata, message)
+    M->>ISM: verify
+    M->>I: handle(84532, sender, body)
+    Note over I: route (origin, sender) -> IC; pays the GenLayer fee from its GEN balance
+    I->>G: addTransaction(validators, rotations, txData, validUntil, fees){value: fee}
+    G->>C: addTransaction(sender = inbox, recipient = ghost, ...)
+    C-->>IC: consensus runs handle_message(origin, sender, nonce, body)
+    Note over IC: gl.message.sender_address == inbox
+```
+
+```
+ Base Sepolia                 GenLayer Chain (EVM)                                       GenVM
+ ┌────────┐  ┌─────────┐      ┌─────────┐   ┌──────────────┐  addTransaction ┌───────┐   ┌────────────┐
+ │ sender │─▶│ Mailbox │      │ Mailbox │──▶│ GenLayerInbox│────────────────▶│ ghost │──▶│ IC 0xABC   │
+ └────────┘  └────┬────┘      └────▲────┘   │ route check, │  sender = inbox │ 0xABC │   │ checks     │
+                  │ checkpoint     │ ISM    │ fee from own │                 └───────┘   │ sender ==  │
+             validator ──GCS──▶ relayer     │ balance, or  │                 ConsensusMain│ inbox      │
+                                            │ store+retry  │                              └────────────┘
+                                            └──────────────┘
+```
+
+### What was verified (consensus v0.6.0, deployed as Bradbury Phase 3)
+
+Source: `genlayerlabs/genlayer-consensus@8805afba` (release v0.6.0, the Bradbury Phase 3
+deployment). The ABIs used here match the deployed artifacts in `genlayerlabs/genlayer-networks`
+`bradbury-phase-3/abi/`.
+
+| Fact | Where |
+|---|---|
+| The ghost's `addTransaction(uint256 numOfInitialValidators, uint256 maxRotations, bytes txData, uint256 validUntil, FeesDistribution fees)` is payable, open to any caller, and calls `ConsensusMain.addTransaction{value: msg.value}` with `sender: msg.sender`, `recipient: address(this)`, `userValue: 0` | `contracts/ghost_contracts/GhostBlueprint.sol:36-64` |
+| CreationPhase trusts `params.sender` only when the caller of ConsensusMain (`originalCaller`) is a registered ghost (or MessagePayments, or a trusted relayer); otherwise the sender is `originalCaller`. Either way, an EVM contract calling addTransaction becomes the GenLayer sender: no EOA or `tx.origin` check | `contracts/phases/CreationPhase.sol:489-512`, `contracts/utils/ConsensusHelpers.sol:1276` |
+| `tx.origin` is recorded only as `txSigner`, "attribution only — never auth" | `contracts/ConsensusMainWithFees.sol:299` |
+| `msg.value` must cover `FeeManager.calculateRoundFees(fees, n, 0) + fees.totalMessageFees + userValue`; `n` must equal `getValidatorsPerRound(0)` (5 on Phase 3); leader/validator time units, execution budget and the three price caps must be non-zero | `contracts/utils/ConsensusHelpers.sol:1208-1265`, `:1185-1200` |
+| Transactions are rejected before epoch 2 and when the recipient is not a ghost | `contracts/phases/CreationPhase.sol:310`, `:379` |
+| `validUntil = 0` means no activation deadline | `contracts/phases/ActivationPhase.sol:219` |
+| Fee refunds are pushed to the transaction origin (the inbox) with a 30,000 gas stipend, else credited for `withdrawPendingFeeRefund` | `contracts/fees/TransactionFeesManager.sol:927`, `:1727` |
+| `txCalldata` = `RLP([calldata.encode({"": method, "args": [...]}), leaderOnly])`, as genlayer-js 2.2.0 builds it; the Solidity encoder reproduces genlayer-js output byte for byte | genlayer-js `dist/index.js` `makeCalldataObject`, `serialize`; `contracts/test/Inbox.t.sol` vectors |
+| The docs say `gl.message.sender_address` is the "immediate caller — EOA, EVM contract, or IC" | genlayer-docs `features/transaction-context.mdx:16` |
+| End to end on a fork of GenLayer Chain Testnet (real Mailbox address, ghost, FeeManager, ConsensusMain): the forward succeeds, `TransactionManager` emits `TransactionCreated(txId, sender = inbox, recipient = IC)`, fee 0.004 GEN, ~2.2M gas | `contracts/test/InboxFork.t.sol` (needs ArbSys/ArbGasInfo stubs) |
+| The core default ISM on GenLayer Chain Testnet is a routing ISM with one route, domain 8453 (Base mainnet); `module(84532)` reverts "No ISM found for origin: 84532". So the inbox names its own ISM | `cast call 0xD41dC94Ed9dA501993d08b41Ee8828989966acE6 "domains()(uint32[])"` |
+| Hyperlane's own Base Sepolia validator set is `0x3c659E0FE8d01B80d7828b421630085777346e7c`, 1 of 1 (read from the Sepolia default ISM's route for 84532), announced at `gs://hyperlane-testnet4-validator-0/basesepolia` (public). A message-ID multisig ISM with exactly that set already exists on GenLayer Chain Testnet: `0x83C5D8d82cA30c0d45007BE15ce480674CAA3Cc7` (type 5, 1 of 1) | `cast` on 2026-12-04 |
+| Base Sepolia `quoteDispatch` to domain 4221 returns 0 | `cast` on 2026-12-04 |
+
+Not verified: a live GenLayer transaction executed by GenVM (no funded key; see TODOs).
+The IC sees the inbox as `gl.message.sender_address` per the docs and the CreationPhase code;
+the GenVM side was exercised only in direct-mode tests:
+
+```bash
+cd intelligent-contract && pip install genlayer-test pytest
+GENVM_VERSION=v0.6.0-rc17 pytest tests/direct -q
+```
+
+### Quickstart: Base Sepolia → GenLayer Chain Testnet (Bradbury Phase 3)
+
+```bash
+export DEPLOYER_KEY=...        # GEN on GenLayer Chain Testnet (deploy, configure, fund the inbox)
+export ORIGIN_KEY=...          # ETH on Base Sepolia (dispatch); its address is the remote sender
+export HYP_KEY=...             # GEN on GenLayer Chain Testnet (self-relay: Mailbox.process gas)
+
+# 1. Inbox on GenLayer Chain (ISM default: Hyperlane's Base Sepolia validator, 1 of 1)
+./scripts/deploy-contracts.sh inbox                       # note INBOX
+
+# 2. Receiver IC on Bradbury Phase 3, constructor (inbox, trusted_origin, trusted_sender):
+#    genlayer deploy --contract intelligent-contract/message_receiver.py \
+#      --args $INBOX 84532 $(cast wallet address --private-key $ORIGIN_KEY)
+#    (genlayer CLI 0.40.1, network testnet-bradbury). Wait until FINALIZED; note IC.
+
+# 3. Route, fee policy, funds
+./scripts/inbox-configure.sh route $INBOX 84532 $(cast wallet address --private-key $ORIGIN_KEY) $IC
+FEE_MANAGER=0x8E8B6194020dB1CbEf9C6c9dcFeE8FfF1e5E33c3 ./scripts/inbox-configure.sh fees $INBOX
+./scripts/inbox-configure.sh fund $INBOX 0.1ether         # ~0.004 GEN per message today
+./scripts/inbox-configure.sh quote $INBOX $IC
+
+# 4. Send and self-relay
+./scripts/send-inbound-test.sh $INBOX "hello GenLayer"
+
+# 5. Inbox emits Forwarded(nonce, IC, fee); after consensus, read the IC:
+#    genlayer call $IC get_latest
+```
+
+If the inbox emits `Deferred(nonce, target, reason)` (balance too low, fee above
+`maxFeePerMessage`, consensus rejected), fix the cause and call `retry(nonce)`; anyone may, and
+may attach the fee as `msg.value`.
+
+### Writing a receiving IC
+
+- Implement `handle_message(self, origin: int, sender: bytes, nonce: int, body: bytes)` as a
+  public write method. The method name is fixed in the inbox (`IC_METHOD`).
+- Pin the inbox address at deploy time and reject `gl.message.sender_address != inbox`. This is
+  the only proof that the call came through Hyperlane; anyone can call the IC directly.
+- Check `origin` and `sender` too, so a wrong inbox route cannot reach you.
+- `nonce` is the inbox's counter, unique per message. The inbox never forwards a nonce twice, but
+  GenLayer transactions can finalize out of order: if order matters, carry your own sequence in
+  `body`.
+- `body` is raw bytes. For ABI-encoded payloads decode with `gl.evm.decode` (exported by the
+  GenVM v0.6.0-rc17 standard library).
+
+### Inbound security notes
+
+- **ISM.** The inbox trusts its own ISM, not the Mailbox default (which on GenLayer Chain Testnet
+  has no route for Base Sepolia). The testnet default is Hyperlane's single Base Sepolia
+  validator, 1 of 1: whoever holds that key can forge any Base Sepolia message to your inbox.
+  Fine for testing; for value-bearing routes use several independent validators for the origin,
+  or an aggregation ISM with your own validator. `setInterchainSecurityModule` is owner-only:
+  put the owner behind a multisig.
+- **Relaying.** GenLayer Chain has no interchain gas paymaster, and Hyperlane's relayers are not
+  known to serve `basesepolia → genlayertestnet` (TODO(verify)). Someone must pay GEN gas for
+  `Mailbox.process` on GenLayer Chain: run a relayer with `--relayChains basesepolia,genlayertestnet`
+  and a whitelist for your inbox as recipient, or self-relay with `hyperlane status --relay`.
+- **Fees and griefing.** The inbox pays GenLayer fees from its balance, so every allowed sender
+  can spend it. Only route senders you control, keep `maxFeePerMessage` tight and the balance
+  small, and watch `Forwarded`. A sender that floods messages drains the balance; once empty,
+  messages are stored (not lost) and wait for `retry`.
+- **Gas.** `handle` reverts unless `forwardGas` (default 3M) is left, so a relayer cannot make
+  the forward fail by under-supplying gas (eth_estimateGas would otherwise pick a gas limit at
+  which the caught forward runs out). The forward used ~2.2M gas on a fork; raise `forwardGas`
+  if your fee policy or the consensus contracts grow.
+- **Replay.** The Mailbox delivers each message once. The inbox gives each one a new nonce and
+  deletes it from storage before forwarding, so `retry` cannot forward it twice.
+- **Deployments on one chain.** Bradbury Phase 3 and Clarke share chain 4221. The inbox calls
+  the IC's ghost, whose owner is the ConsensusMain of the deployment that created it, so a route
+  automatically goes to the right deployment. Fees are read from that deployment's FeeManager.
+  The Clarke ABIs (`genlayer-networks` `clarke/abi/`) match, but Clarke is in epoch 0 until at
+  least 2026-12-10 and CreationPhase rejects transactions before epoch 2, so Clarke-bound
+  messages would be deferred until then.
+- **Finality.** The GenLayer transaction is created when the Hyperlane message arrives; the IC's
+  state change is final only when GenLayer finalizes it (appeals possible).
+
 ## Repository layout
 
 ```
@@ -102,9 +252,12 @@ agents/docker-compose.yml                     validator + relayer (local keys or
 agents/.env.example                           variable names for the agents
 agents/aws/main.tf                            KMS signer keys, public checkpoint bucket, IAM roles
 agents/aws/ecs-task-validator.json            ECS task sketch for the validator
-contracts/                                    GenLayerOutbox, OutcomeReceiver, Foundry tests
+contracts/                                    GenLayerOutbox, OutcomeReceiver, GenLayerInbox, Foundry tests
 intelligent-contract/outcome_publisher.py     example IC that publishes a finalized outcome
-scripts/                                      CLI wrappers (core read/deploy, agent config, send, check, deploy)
+intelligent-contract/message_receiver.py      example IC that receives messages from other chains
+intelligent-contract/tests/direct/            direct-mode tests for message_receiver.py (genlayer-test)
+scripts/                                      CLI wrappers (core read/deploy, agent config, send, check, deploy,
+                                              inbox configure, send inbound test)
 ```
 
 ## Prerequisites
@@ -125,7 +278,8 @@ Fetching the upstream registry from GitHub can be slow. Point the scripts at a l
 ./scripts/core-read.sh                       # writes core/genlayertestnet-core-read.yaml
 ./scripts/validator-check.sh 0xDdbA11D7654D35750294515f6a708cF2E1A115EF
 
-# 1. Contracts tests
+# 1. Contracts tests (add GENLAYER_FORK_RPC=https://rpc.testnet-chain.genlayer.com to also run
+#    the inbox against the live testnet consensus on a fork)
 (cd contracts && forge test)
 
 # 2. Outbox on GenLayer Chain Testnet
@@ -216,6 +370,13 @@ validator's KMS/S3 flags (as run by a production GenLayer Chain validator), the 
 (Hyperlane docs), and the contracts (Foundry tests with a mock Mailbox).
 
 TODO before production:
+- Inbound: a live run (dispatch on Base Sepolia, self-relay, GenVM executes `handle_message`)
+  has not been done; it needs funded test keys. The forward was verified on a fork only.
+- Inbound: `message_receiver.py` passes `genvm-lint lint` and its direct-mode tests (genlayer-test
+  0.30.2, `GENVM_VERSION=v0.6.0-rc17`, the GenVM the Phase 3 nodes run). `genvm-lint check`
+  (linter 0.11.0) cannot load the `kzybg…` runner: the v0.6.0-rc17 bundle ships it as .zip and the
+  linter looks for .tar. Direct mode runs the leader path only.
+- Inbound: whether Hyperlane's relayers ever serve `basesepolia → genlayertestnet`.
 - Local-mode validator flags (`--validator.key`, `--checkpointSyncer.type localStorage`,
   `--checkpointSyncer.path`) follow the Hyperlane docs but were not run here.
 - `intelligent-contract/outcome_publisher.py` passes `genvm-lint lint`; full validation needs the
