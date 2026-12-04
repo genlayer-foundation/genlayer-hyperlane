@@ -26,7 +26,7 @@ only. Internal structure is in README.md.
 | # | Source | Transport | Auth | Entry point | Source |
 |---|---|---|---|---|---|
 | 1 | Destination-chain Hyperlane Mailbox | on-chain `handle(origin, sender, message)` | `msg.sender == mailbox`, origin domain, sender == outbox, envelope source == pinned IC; signatures checked by the recipient's ISM | `OutcomeReceiver.handle` | `contracts/src/OutcomeReceiver.sol:48`, ISM `:29` |
-| 2 | Anyone (IC ghosts, EOAs) | on-chain `publish` / `relay` | none (envelope records `msg.sender`) | `GenLayerOutbox` | `contracts/src/GenLayerOutbox.sol:61`, `:91` |
+| 2 | Anyone (IC ghosts, EOAs) | on-chain `publish` / `relay` | none (envelope records `msg.sender`) | `GenLayerOutbox` | `contracts/src/GenLayerOutbox.sol:62`, `:92` |
 | 3 | Prometheus | HTTP metrics | none | validator `:9090`, relayer `:9091` | `agents/docker-compose.yml` |
 
 ## Environment variables (names only)
